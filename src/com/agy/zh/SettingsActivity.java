@@ -35,6 +35,8 @@ import android.widget.Toast;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import io.github.libxposed.service.XposedService;
+
 /**
  * 反重力汉化 (AgyZh) 原生设置界面：支持开关控制、多翻译 API 自定义、在线测试翻译、自定义词典与桌面图标显隐。
  */
@@ -80,9 +82,14 @@ public final class SettingsActivity extends Activity {
     private final ExecutorService testExecutor = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
-    private SharedPreferences prefs;
-    private boolean worldReadable = false;
+    private SharedPreferences localPrefs;
+    private SharedPreferences remotePrefs;
+    private XposedService boundService;
     private Prefs.Config config;
+    private TextView tvStatusBadge;
+
+    private final AgyZhApp.ServiceCallback serviceCallback = service ->
+            uiHandler.post(() -> onXposedServiceChanged(service));
 
     // 配色表（自动适配浅/深色模式）
     private boolean dark;
@@ -127,11 +134,6 @@ public final class SettingsActivity extends Activity {
     private boolean apiKeyVisible = false;
     private String lastSelectedEngine = null;
 
-    /** 供旧版 Xposed 自检 Hook 覆盖，LSPosed 下自动结合 MODE_WORLD_READABLE 精确判定。 */
-    public static boolean isModuleActive() {
-        return false;
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -139,19 +141,78 @@ public final class SettingsActivity extends Activity {
         initPalette();
         configureSystemBars();
 
-        boolean[] wr = new boolean[1];
-        prefs = Prefs.openWritablePrefs(this, wr);
-        worldReadable = wr[0];
-        config = Prefs.fromSharedPreferences(prefs);
+        localPrefs = Prefs.openLocalPrefs(this);
+        boundService = AgyZhApp.getService();
+        resolveRemotePrefsAndConfig(boundService);
 
         setContentView(buildRootView());
         bindConfigToUi();
+        updateStatusBadge();
+
+        AgyZhApp.addServiceCallback(serviceCallback);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        AgyZhApp.removeServiceCallback(serviceCallback);
         testExecutor.shutdownNow();
+    }
+
+    private void onXposedServiceChanged(XposedService service) {
+        if (isFinishing() || isDestroyed()) return;
+        boolean hadService = (boundService != null);
+        boundService = service;
+        resolveRemotePrefsAndConfig(service);
+        updateStatusBadge();
+        if (!hadService && service != null && remotePrefs != null) {
+            bindConfigToUi();
+        }
+    }
+
+    private void resolveRemotePrefsAndConfig(XposedService service) {
+        remotePrefs = null;
+        if (service != null) {
+            try {
+                SharedPreferences rp = service.getRemotePreferences(Prefs.PREFS_NAME);
+                if (rp != null) {
+                    remotePrefs = rp;
+                    if (rp.getAll().isEmpty() && localPrefs != null && !localPrefs.getAll().isEmpty()) {
+                        // 首次升级到 Modern API 时自动把本地设置同步进 RemotePreferences
+                        Prefs.Config migrated = Prefs.fromSharedPreferences(localPrefs);
+                        Prefs.saveToSharedPreferences(rp, migrated);
+                        config = migrated;
+                        return;
+                    }
+                    config = Prefs.fromSharedPreferences(rp);
+                    return;
+                }
+            } catch (Throwable ignored) {}
+        }
+        config = Prefs.fromSharedPreferences(localPrefs);
+    }
+
+    private void updateStatusBadge() {
+        if (tvStatusBadge == null) return;
+        XposedService s = boundService;
+        boolean active = (s != null && remotePrefs != null);
+        if (active) {
+            String fw = "LSPosed";
+            int api = 102;
+            try {
+                String n = s.getFrameworkName();
+                if (n != null && !n.isEmpty()) fw = n;
+                api = s.getApiVersion();
+            } catch (Throwable ignored) {}
+            tvStatusBadge.setText("● " + fw + " 已激活 · API " + api + "（远程配置实时同步）");
+        } else {
+            tvStatusBadge.setText("● 未在 LSPosed 启用 · 仅本地预览");
+        }
+        tvStatusBadge.setTextColor(active ? cOkFg : cWarnFg);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(active ? cOkBg : cWarnBg);
+        bg.setCornerRadius(dp(99));
+        tvStatusBadge.setBackground(bg);
     }
 
     private void initPalette() {
@@ -484,21 +545,14 @@ public final class SettingsActivity extends Activity {
         title.setTextColor(cTextPrimary);
         info.addView(title);
 
-        boolean active = worldReadable || isModuleActive();
-        TextView badge = new TextView(this);
-        badge.setText(active ? "● LSPosed 已激活 · 跨进程配置已就绪" : "● 未在 LSPosed 启用 · 仅本地预览");
-        badge.setTextSize(12);
-        badge.setTextColor(active ? cOkFg : cWarnFg);
-        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(active ? cOkBg : cWarnBg);
-        bg.setCornerRadius(dp(99));
-        badge.setBackground(bg);
+        tvStatusBadge = new TextView(this);
+        tvStatusBadge.setTextSize(12);
+        tvStatusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bLp.topMargin = dp(6);
-        badge.setLayoutParams(bLp);
-        info.addView(badge);
+        tvStatusBadge.setLayoutParams(bLp);
+        info.addView(tvStatusBadge);
 
         card.addView(info);
         return card;
@@ -727,11 +781,18 @@ public final class SettingsActivity extends Activity {
 
     private void saveCurrentSettings(boolean showToast) {
         config = collectConfigFromUi();
-        Prefs.saveToSharedPreferences(prefs, config);
+        Prefs.saveToSharedPreferences(localPrefs, config);
+        boolean syncedRemote = false;
+        if (remotePrefs != null) {
+            try {
+                Prefs.saveToSharedPreferences(remotePrefs, config);
+                syncedRemote = true;
+            } catch (Throwable ignored) {}
+        }
         if (showToast) {
-            String msg = worldReadable
-                    ? "已保存！切回或重启 Antigravity 立即生效"
-                    : "已保存到本地（请先在 LSPosed 中启用模块后重启生效）";
+            String msg = syncedRemote
+                    ? "已实时同步！无需重启，切回 Antigravity 立即生效"
+                    : "已保存到本地（请在 LSPosed 启用本模块并勾选 Antigravity 后重开本页）";
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
         }
     }
@@ -739,8 +800,13 @@ public final class SettingsActivity extends Activity {
     private void clearCacheAction() {
         config = collectConfigFromUi();
         config.cacheVersion = System.currentTimeMillis();
-        Prefs.saveToSharedPreferences(prefs, config);
-        Toast.makeText(this, "已标记清空机翻缓存，切回或重启 Antigravity 自动重置", Toast.LENGTH_LONG).show();
+        Prefs.saveToSharedPreferences(localPrefs, config);
+        if (remotePrefs != null) {
+            try {
+                Prefs.saveToSharedPreferences(remotePrefs, config);
+            } catch (Throwable ignored) {}
+        }
+        Toast.makeText(this, "已下发清空机翻缓存指令，切回或重启 Antigravity 自动重置", Toast.LENGTH_LONG).show();
     }
 
     private void runTranslateTest() {

@@ -523,26 +523,57 @@ public final class AutoTranslator {
 
     private static String callGoogleTranslate(String query, Prefs.Config cfg) throws Exception {
         String encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
+        boolean hasCustomUrl = cfg.apiUrl != null && !cfg.apiUrl.trim().isEmpty();
         String base = normalizeGoogleUrl(cfg.apiUrl);
         String sep = base.contains("?") ? "&" : "?";
         String urlStr = base + sep + "client=gtx&sl=auto&tl=zh-CN&dt=t&q=" + encoded;
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)");
+            String body = readHttpBody(conn);
+            JSONArray root = new JSONArray(body);
+            JSONArray sentences = root.optJSONArray(0);
+            if (sentences != null) {
+                StringBuilder out = new StringBuilder();
+                for (int i = 0; i < sentences.length(); i++) {
+                    JSONArray seg = sentences.optJSONArray(i);
+                    if (seg != null && !seg.isNull(0)) {
+                        out.append(seg.optString(0, ""));
+                    }
+                }
+                if (out.length() > 0) return out.toString();
+            }
+            if (hasCustomUrl) return null;
+        } catch (Exception primaryErr) {
+            if (hasCustomUrl) throw primaryErr;
+            // 默认官方域名若遭遇机场节点 IP 临时 429 限流，自动切换至 Google Clients5 极速通道热备
+            return callGoogleClients5(encoded);
+        }
+        return callGoogleClients5(encoded);
+    }
+
+    private static String callGoogleClients5(String encodedQuery) throws Exception {
+        String urlStr = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=" + encodedQuery;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(7000);
         conn.setReadTimeout(10000);
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)");
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
         String body = readHttpBody(conn);
-        JSONArray root = new JSONArray(body);
-        JSONArray sentences = root.optJSONArray(0);
-        if (sentences == null) return null;
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < sentences.length(); i++) {
-            JSONArray seg = sentences.optJSONArray(i);
-            if (seg != null && !seg.isNull(0)) {
-                out.append(seg.optString(0, ""));
+        JSONArray arr = new JSONArray(body);
+        if (arr.length() > 0) {
+            Object first = arr.get(0);
+            if (first instanceof JSONArray) {
+                return ((JSONArray) first).optString(0, null);
+            }
+            if (first instanceof String) {
+                return (String) first;
             }
         }
-        return out.toString();
+        return null;
     }
 
     private static String callDeepLX(String query, Prefs.Config cfg) throws Exception {

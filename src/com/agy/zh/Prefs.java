@@ -12,7 +12,7 @@ import java.util.Map;
 public final class Prefs {
     public static final String MODULE_PKG = "io.github.liuzhaoyu0409_cell.agyzh";
     public static final String PREFS_NAME = "agyzh_prefs";
-    public static final String VERSION_NAME = "1.2.1";
+    public static final String VERSION_NAME = "1.3.0";
 
     public static final String ENGINE_GOOGLE = "google";
     public static final String ENGINE_EDGE = "edge";
@@ -111,16 +111,11 @@ public final class Prefs {
                 .apply();
     }
 
-    @SuppressWarnings("deprecation")
-    public static SharedPreferences openWritablePrefs(Context ctx, boolean[] outWorldReadable) {
-        try {
-            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
-            if (outWorldReadable != null && outWorldReadable.length > 0) outWorldReadable[0] = true;
-            return sp;
-        } catch (SecurityException e) {
-            if (outWorldReadable != null && outWorldReadable.length > 0) outWorldReadable[0] = false;
-            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        }
+    /**
+     * 打开本地私有备份存储（用于模块尚未绑定 XposedService 时的预览与暂存，不再使用已废弃的 MODE_WORLD_READABLE）。
+     */
+    public static SharedPreferences openLocalPrefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     /**

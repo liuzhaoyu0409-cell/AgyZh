@@ -1,15 +1,18 @@
 # 反重力汉化 (AgyZh)
 
-适用于 **Google Antigravity 安卓端**（`com.google.android.apps.antigravity`）的轻量级 LSPosed / Xposed 中文汉化模块。
+适用于 **Google Antigravity 安卓端**（`com.google.android.apps.antigravity`）的现代 **libxposed API 101 / 102** 中文汉化模块。
 
 > **说明**：本模块为自用小工具，顺手开源分享给大家；已在 **红米 K100 Pro Max** 以及 **vivo X Fold5** 上实测均正常运行无问题。特别感谢 [@NoxiousKoala1](https://github.com/NoxiousKoala1) 提供的图标设计灵感与用量倒计时修复！
+> **框架要求**：LSPosed 2.x（支持 Modern Xposed API 101 / 102；旧版 LSPosed 1.9.x 请安装 `v1.2.1`）。
 
 ## 功能特性
 
-- **专属自适应图标与独立设置页（v1.2.0 新增）**：
+- **全面升级 Modern libxposed API 101/102（v1.3.0 新增）**：
+  - 彻底告别已废弃的 Legacy API 与 `XSharedPreferences`，不再触发 LSPosed 管理器「此模块使用了已废弃且即将移除的功能」黄色警告。
+  - 使用官方 `XposedService` 与 `RemotePreferences` 跨进程通道，在设置页修改开关、翻译 API 或自定义词典后**实时热同步，无需重启 Antigravity 即可生效**。
+- **专属自适应图标与独立设置页**：
   - 全新应用图标（基于官方 Antigravity 图标 + 蓝底「汉」字角标，完整适配圆角矩形与圆形裁切）。
   - 安装后可直接从**手机桌面**或 **LSPosed 管理器模块页**打开图形化设置界面（支持浅色/深色自动跟随系统，也可在设置里一键隐藏桌面图标）。
-  - 通过 LSPosed `XSharedPreferences` 自动跨进程同步配置，**无需 Root 文件权限，保存后切回或重启 Antigravity 即可生效**。
 - **可自定义多引擎实时机翻（4 个免费免 Key 通道 + 国内/主流大模型 API 一键预设）**：
   - **4 个免费免 Key 通道**：**Google 翻译**（默认）、**微软 Edge 翻译**（国内直连极速）、**字节火山翻译**（国内直连）、**MyMemory 翻译**（备用），全部免账号开箱即用。
   - **国内/主流大模型 API 一键预设（OpenAI 兼容）**：内置 **DeepSeek、智谱 GLM（官方免费模型）、硅基流动、通义千问、腾讯混元（官方免费模型）、豆包火山方舟、Kimi、Gemini、OpenAI** 9 大快捷预设，点选自动填好官方地址和模型名，只需粘贴 API Key 即可使用（亦支持自定义中转站与 System Prompt）。
