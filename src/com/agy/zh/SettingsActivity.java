@@ -40,21 +40,41 @@ import java.util.concurrent.Executors;
  */
 public final class SettingsActivity extends Activity {
     private static final String TARGET_PKG = "com.google.android.apps.antigravity";
+    private static final String TARGET_MAIN_ACTIVITY = "com.google.android.apps.antigravity.mobile.MobileMainActivity";
     private static final String GITHUB_URL = "https://github.com/liuzhaoyu0409-cell/AgyZh";
     private static final String LAUNCHER_ALIAS = "com.agy.zh.LauncherAlias";
 
     private static final String[] ENGINE_VALUES = {
             Prefs.ENGINE_GOOGLE,
+            Prefs.ENGINE_EDGE,
+            Prefs.ENGINE_VOLC,
+            Prefs.ENGINE_MYMEMORY,
             Prefs.ENGINE_OPENAI,
             Prefs.ENGINE_DEEPLX,
             Prefs.ENGINE_DEEPL
     };
 
     private static final String[] ENGINE_LABELS = {
-            "Google 翻译（免费免 Key · 推荐）",
-            "OpenAI 兼容接口（DeepSeek / Gemini / 硅基流动 / 中转）",
+            "Google 翻译（免费免 Key · 默认）",
+            "微软 Edge 翻译（免费免 Key · 国内直连极速）",
+            "字节火山翻译（免费免 Key · 国内直连）",
+            "MyMemory 翻译（免费免 Key · 备用）",
+            "AI 大模型 API（国内模型一键预设 / OpenAI 兼容）",
             "DeepLX 接口（自建 / 公共翻译服务）",
             "DeepL 官方 API（Free / Pro Key）"
+    };
+
+    /** 国内与国际主流大模型一键快捷预设：{显示名称, Base URL, 推荐极速/免费模型} */
+    private static final String[][] MODEL_PRESETS = {
+            {"DeepSeek", "https://api.deepseek.com", "deepseek-chat"},
+            {"智谱 GLM (免费)", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"},
+            {"硅基流动", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct"},
+            {"通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-turbo"},
+            {"腾讯混元 (免费)", "https://api.hunyuan.cloud.tencent.com/v1", "hunyuan-lite"},
+            {"豆包方舟", "https://ark.cn-beijing.volces.com/api/v3", "doubao-1-5-lite-32k-250115"},
+            {"Kimi 月之暗面", "https://api.moonshot.cn/v1", "moonshot-v1-8k"},
+            {"Gemini 兼容", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"},
+            {"OpenAI 官方", "https://api.openai.com/v1", "gpt-4o-mini"}
     };
 
     private final ExecutorService testExecutor = Executors.newSingleThreadExecutor();
@@ -88,6 +108,7 @@ public final class SettingsActivity extends Activity {
 
     private Spinner spEngine;
     private TextView tvEngineHint;
+    private View rowModelPresets;
     private View rowApiUrl;
     private EditText etApiUrl;
     private View rowApiKey;
@@ -104,6 +125,7 @@ public final class SettingsActivity extends Activity {
     private EditText etCustomDict;
 
     private boolean apiKeyVisible = false;
+    private String lastSelectedEngine = null;
 
     /** 供旧版 Xposed 自检 Hook 覆盖，LSPosed 下自动结合 MODE_WORLD_READABLE 精确判定。 */
     public static boolean isModuleActive() {
@@ -253,6 +275,10 @@ public final class SettingsActivity extends Activity {
         tvEngineHint.setLayoutParams(hintLp);
         apiCard.addView(tvEngineHint);
 
+        // 国内/主流大模型一键预设胶囊网格（3x3，仅在选择 AI 大模型 API 时显示）
+        rowModelPresets = buildModelPresetsSection();
+        apiCard.addView(rowModelPresets);
+
         // API URL
         LinearLayout urlBox = makeFieldBox("API 地址（URL）");
         etApiUrl = makeEditText("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 1);
@@ -364,7 +390,13 @@ public final class SettingsActivity extends Activity {
                 if (view instanceof TextView) {
                     ((TextView) view).setTextColor(cTextPrimary);
                 }
-                updateEngineFieldsVisibility(ENGINE_VALUES[position]);
+                String newEng = ENGINE_VALUES[position];
+                if (lastSelectedEngine != null && !lastSelectedEngine.equals(newEng)) {
+                    // 切换引擎时清空上一个引擎专属的自定义 URL，避免误串地址
+                    etApiUrl.setText("");
+                }
+                lastSelectedEngine = newEng;
+                updateEngineFieldsVisibility(newEng);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
@@ -393,7 +425,7 @@ public final class SettingsActivity extends Activity {
         // 5. 其他设置与关于
         content.addView(buildSectionTitle("其他与关于"));
         LinearLayout miscCard = createCard();
-        swHideLauncher = addSwitchRow(miscCard, "隐藏桌面图标", "隐藏后仍可在 LSPosed 管理器中点击本模块进入设置", false);
+        swHideLauncher = addSwitchRow(miscCard, "隐藏桌面图标", "隐藏后仍可从 LSPosed 模块页进入设置", false);
         swHideLauncher.setChecked(isLauncherHidden());
         swHideLauncher.setOnCheckedChangeListener((buttonView, isChecked) -> setLauncherHidden(isChecked));
         addDivider(miscCard);
@@ -491,13 +523,7 @@ public final class SettingsActivity extends Activity {
         btnOpenAgy.setLayoutParams(oLp);
         btnOpenAgy.setOnClickListener(v -> {
             saveCurrentSettings(false);
-            Intent launch = getPackageManager().getLaunchIntentForPackage(TARGET_PKG);
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(launch);
-            } else {
-                Toast.makeText(this, "未检测到 Google Antigravity 应用", Toast.LENGTH_SHORT).show();
-            }
+            openAntigravityApp();
         });
         bar.addView(btnOpenAgy);
 
@@ -518,6 +544,7 @@ public final class SettingsActivity extends Activity {
                 break;
             }
         }
+        lastSelectedEngine = ENGINE_VALUES[idx];
         spEngine.setSelection(idx);
         etApiUrl.setText(config.apiUrl);
         etApiKey.setText(config.apiKey);
@@ -526,6 +553,78 @@ public final class SettingsActivity extends Activity {
         etMinLength.setText(String.valueOf(config.minLength));
         etCustomDict.setText(config.customDict);
         updateEngineFieldsVisibility(ENGINE_VALUES[idx]);
+    }
+
+    private void openAntigravityApp() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(TARGET_PKG);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+                return;
+            }
+        } catch (Throwable ignored) {}
+        // 兜底：若系统/隐藏应用列表屏蔽了包查询，直接通过显式主 Activity 拉起
+        try {
+            Intent explicit = new Intent(Intent.ACTION_MAIN);
+            explicit.addCategory(Intent.CATEGORY_LAUNCHER);
+            explicit.setClassName(TARGET_PKG, TARGET_MAIN_ACTIVITY);
+            explicit.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(explicit);
+            return;
+        } catch (Throwable ignored) {}
+        Toast.makeText(this, "未能拉起 Google Antigravity，请确认已安装或未在隐藏列表中屏蔽本模块", Toast.LENGTH_LONG).show();
+    }
+
+    private View buildModelPresetsSection() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        box.setLayoutParams(lp);
+
+        box.addView(makeFieldLabel("一键填入国内 / 主流模型预设（点选后只需填 API Key）"));
+
+        int cols = 3;
+        for (int r = 0; r < MODEL_PRESETS.length; r += cols) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.topMargin = dp(6);
+            row.setLayoutParams(rLp);
+
+            for (int c = 0; c < cols; c++) {
+                int idx = r + c;
+                if (idx >= MODEL_PRESETS.length) break;
+                final String[] preset = MODEL_PRESETS[idx];
+                TextView chip = new TextView(this);
+                chip.setText(preset[0]);
+                chip.setTextSize(11.5f);
+                chip.setTextColor(cAccent);
+                chip.setGravity(Gravity.CENTER);
+                chip.setSingleLine(true);
+                chip.setPadding(dp(4), dp(8), dp(4), dp(8));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(cInputBg);
+                bg.setCornerRadius(dp(8));
+                bg.setStroke(dp(1), cStroke);
+                chip.setBackground(bg);
+
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (c < cols - 1) cLp.rightMargin = dp(6);
+                chip.setLayoutParams(cLp);
+                chip.setOnClickListener(v -> {
+                    etApiUrl.setText(preset[1]);
+                    etApiModel.setText(preset[2]);
+                    Toast.makeText(this, "已填入 " + preset[0] + " 预设，粘贴 API Key 即可测试", Toast.LENGTH_SHORT).show();
+                });
+                row.addView(chip);
+            }
+            box.addView(row);
+        }
+        return box;
     }
 
     private Prefs.Config collectConfigFromUi() {
@@ -556,17 +655,46 @@ public final class SettingsActivity extends Activity {
 
     private void updateEngineFieldsVisibility(String engine) {
         switch (engine) {
-            case Prefs.ENGINE_OPENAI:
-                tvEngineHint.setText("兼容任何 OpenAI 格式接口（如 DeepSeek、硅基流动、Gemini 兼容端点、Ollama 或中转站）。支持仅填 Base URL，会自动补全 /v1/chat/completions。");
+            case Prefs.ENGINE_EDGE:
+                tvEngineHint.setText("微软 Edge 内置官方免费通道，免 Key 且国内直连极速，中文翻译自然。API 地址留空使用默认即可。");
+                rowModelPresets.setVisibility(View.GONE);
                 rowApiUrl.setVisibility(View.VISIBLE);
-                etApiUrl.setHint("如 https://api.deepseek.com 或 https://api.openai.com/v1");
+                etApiUrl.setHint("留空使用默认：edge.microsoft.com");
+                rowApiKey.setVisibility(View.GONE);
+                rowApiModel.setVisibility(View.GONE);
+                rowApiPrompt.setVisibility(View.GONE);
+                break;
+            case Prefs.ENGINE_VOLC:
+                tvEngineHint.setText("字节跳动火山免费翻译通道，免 Key 且国内直连，保留多行段落结构。API 地址留空使用默认即可。");
+                rowModelPresets.setVisibility(View.GONE);
+                rowApiUrl.setVisibility(View.VISIBLE);
+                etApiUrl.setHint("留空使用默认：translate.volcengine.com");
+                rowApiKey.setVisibility(View.GONE);
+                rowApiModel.setVisibility(View.GONE);
+                rowApiPrompt.setVisibility(View.GONE);
+                break;
+            case Prefs.ENGINE_MYMEMORY:
+                tvEngineHint.setText("开源 MyMemory 免费翻译通道，免 Key 备用源（自动按段切分适配长文本）。API 地址留空使用默认即可。");
+                rowModelPresets.setVisibility(View.GONE);
+                rowApiUrl.setVisibility(View.VISIBLE);
+                etApiUrl.setHint("留空使用默认：api.mymemory.translated.net");
+                rowApiKey.setVisibility(View.GONE);
+                rowApiModel.setVisibility(View.GONE);
+                rowApiPrompt.setVisibility(View.GONE);
+                break;
+            case Prefs.ENGINE_OPENAI:
+                tvEngineHint.setText("支持 DeepSeek、智谱 GLM（有免费模型）、硅基流动、通义千问、腾讯混元（有免费模型）、豆包、Kimi、Gemini、OpenAI 及任意中转站。点上方预设自动填地址和模型。");
+                rowModelPresets.setVisibility(View.VISIBLE);
+                rowApiUrl.setVisibility(View.VISIBLE);
+                etApiUrl.setHint("如 https://api.deepseek.com 或点上方预设");
                 rowApiKey.setVisibility(View.VISIBLE);
-                etApiKey.setHint("sk-...");
+                etApiKey.setHint("填写对应平台的 API Key（sk-...）");
                 rowApiModel.setVisibility(View.VISIBLE);
                 rowApiPrompt.setVisibility(View.VISIBLE);
                 break;
             case Prefs.ENGINE_DEEPLX:
                 tvEngineHint.setText("填入自建或公开的 DeepLX POST 接口地址（如 http://127.0.0.1:1188/translate），如服务端需要 Token 可填在下方。");
+                rowModelPresets.setVisibility(View.GONE);
                 rowApiUrl.setVisibility(View.VISIBLE);
                 etApiUrl.setHint(Prefs.DEFAULT_DEEPLX_URL);
                 rowApiKey.setVisibility(View.VISIBLE);
@@ -576,6 +704,7 @@ public final class SettingsActivity extends Activity {
                 break;
             case Prefs.ENGINE_DEEPL:
                 tvEngineHint.setText("填写 DeepL 官方 Auth Key。末尾带 :fx 自动走免费版 api-free.deepl.com，否则走 Pro 端点；也可自填反代地址。");
+                rowModelPresets.setVisibility(View.GONE);
                 rowApiUrl.setVisibility(View.VISIBLE);
                 etApiUrl.setHint("留空自动选官方端点（或填反代地址）");
                 rowApiKey.setVisibility(View.VISIBLE);
@@ -586,6 +715,7 @@ public final class SettingsActivity extends Activity {
             case Prefs.ENGINE_GOOGLE:
             default:
                 tvEngineHint.setText("开箱即用，免费免 Key、不绑定账号。API 地址留空即走 Google 官方接口，也可填写自建反代域名。");
+                rowModelPresets.setVisibility(View.GONE);
                 rowApiUrl.setVisibility(View.VISIBLE);
                 etApiUrl.setHint("留空使用默认：translate.googleapis.com");
                 rowApiKey.setVisibility(View.GONE);

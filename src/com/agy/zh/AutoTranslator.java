@@ -307,7 +307,8 @@ public final class AutoTranslator {
     }
 
     private static String translateLongText(String text, Prefs.Config cfg) throws Exception {
-        if (text.length() <= MAX_CHUNK_LEN) {
+        int maxChunk = Prefs.ENGINE_MYMEMORY.equals(cfg.engine) ? 350 : MAX_CHUNK_LEN;
+        if (text.length() <= maxChunk) {
             return dispatchEngine(text, cfg);
         }
         String[] lines = text.split("\n", -1);
@@ -315,7 +316,21 @@ public final class AutoTranslator {
         StringBuilder chunk = new StringBuilder();
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
-            if (chunk.length() + line.length() + 1 > MAX_CHUNK_LEN && chunk.length() > 0) {
+            if (line.length() > maxChunk) {
+                if (chunk.length() > 0) {
+                    String res = dispatchEngine(chunk.toString(), cfg);
+                    if (res == null) return null;
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(res);
+                    chunk.setLength(0);
+                }
+                String resLine = translateOversizedLine(line, maxChunk, cfg);
+                if (resLine == null) return null;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(resLine);
+                continue;
+            }
+            if (chunk.length() + line.length() + 1 > maxChunk && chunk.length() > 0) {
                 String res = dispatchEngine(chunk.toString(), cfg);
                 if (res == null) return null;
                 if (sb.length() > 0) sb.append('\n');
@@ -334,9 +349,36 @@ public final class AutoTranslator {
         return sb.toString();
     }
 
+    private static String translateOversizedLine(String line, int maxChunk, Prefs.Config cfg) throws Exception {
+        StringBuilder out = new StringBuilder();
+        int pos = 0;
+        while (pos < line.length()) {
+            int end = Math.min(pos + maxChunk, line.length());
+            if (end < line.length()) {
+                int sp = line.lastIndexOf(' ', end);
+                if (sp > pos + maxChunk / 2) end = sp;
+            }
+            String part = line.substring(pos, end).trim();
+            if (!part.isEmpty()) {
+                String res = dispatchEngine(part, cfg);
+                if (res == null) return null;
+                out.append(res);
+            }
+            pos = end;
+            while (pos < line.length() && line.charAt(pos) == ' ') pos++;
+        }
+        return out.toString();
+    }
+
     private static String dispatchEngine(String query, Prefs.Config cfg) throws Exception {
         String eng = cfg.engine == null ? Prefs.ENGINE_GOOGLE : cfg.engine;
         switch (eng) {
+            case Prefs.ENGINE_EDGE:
+                return callMicrosoftEdge(query, cfg);
+            case Prefs.ENGINE_VOLC:
+                return callVolcengine(query, cfg);
+            case Prefs.ENGINE_MYMEMORY:
+                return callMyMemory(query, cfg);
             case Prefs.ENGINE_OPENAI:
                 return callOpenAiCompatible(query, cfg);
             case Prefs.ENGINE_DEEPLX:
@@ -353,6 +395,12 @@ public final class AutoTranslator {
         String eng = cfg.engine == null ? Prefs.ENGINE_GOOGLE : cfg.engine;
         String custom = cfg.apiUrl == null ? "" : cfg.apiUrl.trim();
         switch (eng) {
+            case Prefs.ENGINE_EDGE:
+                return custom.isEmpty() ? Prefs.DEFAULT_EDGE_URL : custom;
+            case Prefs.ENGINE_VOLC:
+                return custom.isEmpty() ? Prefs.DEFAULT_VOLC_URL : custom;
+            case Prefs.ENGINE_MYMEMORY:
+                return custom.isEmpty() ? Prefs.DEFAULT_MYMEMORY_URL : custom;
             case Prefs.ENGINE_OPENAI:
                 return normalizeOpenAiUrl(custom);
             case Prefs.ENGINE_DEEPLX:
@@ -377,13 +425,100 @@ public final class AutoTranslator {
         return u;
     }
 
+    /**
+     * 智能补全各类 OpenAI 兼容接口地址：
+     * - 完整 /chat/completions -> 原样使用
+     * - 含版本号或兼容路径（如 /v1、/v3、/api/paas/v4、/v1beta/openai、/compatible-mode/v1）-> 补 /chat/completions
+     * - 仅纯域名（如 https://api.deepseek.com）-> 补 /v1/chat/completions
+     */
     static String normalizeOpenAiUrl(String custom) {
         if (custom == null || custom.isEmpty()) return Prefs.DEFAULT_OPENAI_URL;
         String u = custom.trim();
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
         if (u.endsWith("/chat/completions")) return u;
-        if (u.endsWith("/v1")) return u + "/chat/completions";
+        if (u.matches(".*/v\\d+[a-zA-Z0-9._-]*$")
+                || u.endsWith("/openai")
+                || u.endsWith("/compatible-mode")) {
+            return u + "/chat/completions";
+        }
         return u + "/v1/chat/completions";
+    }
+
+    private static String callMicrosoftEdge(String query, Prefs.Config cfg) throws Exception {
+        String base = (cfg.apiUrl == null || cfg.apiUrl.trim().isEmpty())
+                ? Prefs.DEFAULT_EDGE_URL : cfg.apiUrl.trim();
+        String urlStr = base.contains("to=")
+                ? base : (base + (base.contains("?") ? "&" : "?") + "from=&to=zh-Hans&isEnterpriseClient=false");
+        JSONArray payload = new JSONArray();
+        payload.put(query);
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(7000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0.0.0");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        String body = readHttpBody(conn);
+        JSONArray arr = new JSONArray(body);
+        if (arr.length() > 0) {
+            JSONArray trans = arr.getJSONObject(0).optJSONArray("translations");
+            if (trans != null && trans.length() > 0) {
+                return trans.getJSONObject(0).optString("text", null);
+            }
+        }
+        return null;
+    }
+
+    private static String callVolcengine(String query, Prefs.Config cfg) throws Exception {
+        String urlStr = (cfg.apiUrl == null || cfg.apiUrl.trim().isEmpty())
+                ? Prefs.DEFAULT_VOLC_URL : cfg.apiUrl.trim();
+        if (urlStr.endsWith("/crx/translate/v1")) {
+            urlStr = urlStr + "/";
+        }
+        JSONObject payload = new JSONObject();
+        payload.put("source_language", "detect");
+        payload.put("target_language", "zh");
+        payload.put("text", query);
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(7000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        String body = readHttpBody(conn);
+        JSONObject resp = new JSONObject(body);
+        String out = resp.optString("translation", "");
+        return out.isEmpty() ? null : out;
+    }
+
+    private static String callMyMemory(String query, Prefs.Config cfg) throws Exception {
+        String base = (cfg.apiUrl == null || cfg.apiUrl.trim().isEmpty())
+                ? Prefs.DEFAULT_MYMEMORY_URL : cfg.apiUrl.trim();
+        String encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
+        String sep = base.contains("?") ? "&" : "?";
+        String urlStr = base + sep + "q=" + encoded + "&langpair=en%7Czh-CN";
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(7000);
+        conn.setReadTimeout(12000);
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)");
+        String body = readHttpBody(conn);
+        JSONObject resp = new JSONObject(body);
+        JSONObject rd = resp.optJSONObject("responseData");
+        if (rd != null) {
+            String out = rd.optString("translatedText", "");
+            if (!out.isEmpty()) return out;
+        }
+        return null;
     }
 
     private static String callGoogleTranslate(String query, Prefs.Config cfg) throws Exception {

@@ -12,9 +12,12 @@ import java.util.Map;
 public final class Prefs {
     public static final String MODULE_PKG = "io.github.liuzhaoyu0409_cell.agyzh";
     public static final String PREFS_NAME = "agyzh_prefs";
-    public static final String VERSION_NAME = "1.2.0";
+    public static final String VERSION_NAME = "1.2.1";
 
     public static final String ENGINE_GOOGLE = "google";
+    public static final String ENGINE_EDGE = "edge";
+    public static final String ENGINE_VOLC = "volc";
+    public static final String ENGINE_MYMEMORY = "mymemory";
     public static final String ENGINE_OPENAI = "openai";
     public static final String ENGINE_DEEPLX = "deeplx";
     public static final String ENGINE_DEEPL = "deepl";
@@ -39,6 +42,9 @@ public final class Prefs {
             "你是专业的中文本地化翻译助手。请将输入的英文（如 AI 思考过程、软件界面或插件简介）翻译成自然、准确、简洁的简体中文。"
             + "保留代码标识符、路径、URL 和常见技术缩写（如 API、Git、MCP、SDK），不要做额外解释，仅输出最终译文。";
     public static final String DEFAULT_GOOGLE_URL = "https://translate.googleapis.com/translate_a/single";
+    public static final String DEFAULT_EDGE_URL = "https://edge.microsoft.com/translate/translatetext";
+    public static final String DEFAULT_VOLC_URL = "https://translate.volcengine.com/crx/translate/v1/";
+    public static final String DEFAULT_MYMEMORY_URL = "https://api.mymemory.translated.net/get";
     public static final String DEFAULT_DEEPLX_URL = "http://127.0.0.1:1188/translate";
     public static final int DEFAULT_MIN_LENGTH = 12;
 
